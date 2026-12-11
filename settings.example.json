@@ -1,0 +1,16 @@
+{
+  "sampler": "Euler a",
+  "steps": 25,
+  "cfg": 3.0,
+  "width": 1216,
+  "height": 832,
+  "count": 1,
+  "device": "gpu",
+  "cpu_dtype": "float32",
+  "model_path": "models\\HolyMix_00002_.safetensors",
+  "loras": [],
+  "lora_dir": "",
+  "prompt": "1girl, solo, masterpiece, best quality",
+  "negative": "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, username, blurry",
+  "lora_notes": {}
+}

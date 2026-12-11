@@ -1,0 +1,28 @@
+# 构建产物
+build/
+build_amd/
+build_cuda/
+dist/
+dist_amd/
+dist_cuda/
+*.spec.bak
+
+# 运行时数据（体积大 / 与本机相关，不入库）
+models/
+Loras/
+output/
+settings.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 系统 / 编辑器
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/

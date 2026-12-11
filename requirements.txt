@@ -1,0 +1,22 @@
+# 猫娘生成器 运行依赖（Windows 10/11 64 位）
+#
+# 两条路线装其中一套即可，不要混装：
+#
+#   AMD / Intel 显卡（DirectML）
+#     pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cpu
+#     pip install torch-directml
+#
+#   NVIDIA 显卡（CUDA 12.1）
+#     pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
+#
+# 其余依赖两版通用：
+diffusers==0.31.0
+transformers==4.46.3
+safetensors
+peft
+Pillow
+psutil
+PyYAML
+
+# 打包用（可选）
+# pyinstaller
