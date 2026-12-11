@@ -18,8 +18,8 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 三步出图
 
-1. **下载解压**。看显卡选版本：NVIDIA 下 `NVIDIA版`，AMD / Intel 下 `AMD版`。解压到哪都行，别放到 C 盘根目录这种没写入权限的地方。
-2. **双击 `猫娘生成器.exe`**。第一次使用，把一个 SDXL 底模（`.safetensors`）放进软件目录的 `models\` 文件夹，软件会自动认出来。
+1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下：NVIDIA 用 `neko-generator-NVIDIA-v1.10.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.10.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
+2. **放一个模型**。把一个 SDXL 底模（`.safetensors`）放进安装目录的 `models\` 文件夹，软件会自动认出来；也可以在软件里点「检查点」右边的「选择」直接指定。
 3. **写描述，点生成**。在「正面提示词」框里用英文关键词描述画面，比如 `1girl, cat ears, green hair, white shirt, sitting, indoors`，然后点「生成」。图会存进 `output\`。
 
 新手只需要动三个地方：**正面提示词、生成数量、生成按钮**。其余参数保持默认就能出不错的图，等你熟悉了再调。
@@ -37,12 +37,14 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 两个版本的区别
 
-同一个界面、同一套代码，只是推理后端不同，按显卡选：
+同一个界面、同一套代码，只是推理后端不同，按显卡选安装包：
 
-| 版本 | 适用显卡 | 后端 |
-| --- | --- | --- |
-| `AMD版` | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） |
-| `NVIDIA版` | GTX 10 系及以上 | CUDA 12.1（运行库随包） |
+| 安装包 | 适用显卡 | 后端 | 体积 |
+| --- | --- | --- | --- |
+| `neko-generator-AMD-v1.10.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 134 MB |
+| `neko-generator-NVIDIA-v1.10.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 1.26 GB |
+
+装完开始菜单里叫「猫娘生成器 AMD版 / NVIDIA版」，控制面板里能正常卸载；卸载不会删掉 `models\`、`Loras\`、`output\` 里的东西。附件名用英文是因为 GitHub 会丢掉 Release 附件名里的中文，本地打出来的安装包仍是中文名。
 
 显存建议 8GB 以上；不够时程序会退到 CPU 或分块加载，能出图但会明显变慢。系统要求 Windows 10 / 11 64 位。
 
@@ -80,6 +82,17 @@ python tools/build_pyinstaller.py --noconfirm --workpath build_cuda --distpath d
 
 产物在 `dist_amd\猫娘生成器\` / `dist_cuda\猫娘生成器\`。把整个文件夹拷给别人即可，`_internal` 不能拆开或删除。
 
+## 自己打安装包（.setup.exe）
+
+装好 [Inno Setup 6](https://jrsoftware.org/isdl.php)，先打完上面两个 dist，再在仓库根目录执行：
+
+```powershell
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\猫娘生成器-amd.setup.iss"
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\猫娘生成器-nvidia.setup.iss"
+```
+
+产物在 `release\`：`猫娘生成器AMD版.setup.exe`、`猫娘生成器NVIDIA版.setup.exe`。安装到当前用户目录（无需管理员权限），自动建好 `models\`、`Loras\`、`output\`，带开始菜单和可选桌面快捷方式，控制面板可正常卸载；卸载不会删 `models\`、`Loras\`、`output\` 里的内容。
+
 ## 目录结构
 
 ```
@@ -89,6 +102,7 @@ resources/sdxl_config/     离线 SDXL 配置（tokenizer 词表、各子模型 
 猫娘生成器-amd.spec        AMD/DirectML 打包配置
 猫娘生成器-cuda.spec       NVIDIA/CUDA 打包配置
 tools/build_pyinstaller.py 打包入口
+installer/*.iss            两个安装包脚本（Inno Setup 6）
 settings.example.json      设置文件示例
 docs/使用说明.txt          面向用户的完整说明（安装、参数、LoRA、常见问题）
 docs/兼容性说明.txt        显卡/驱动/系统兼容性

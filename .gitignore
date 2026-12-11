@@ -26,3 +26,7 @@ desktop.ini
 .DS_Store
 .idea/
 .vscode/
+
+# 安装包产物（体积大，发布到 Release）
+release/*.exe
+release/*.7z*
