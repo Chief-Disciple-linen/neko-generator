@@ -24,7 +24,7 @@ import ctypes
 
 APP_NAME = "猫娘生成器"
 APP_AUTHOR = "首席门徒林恩"
-APP_VER = "1.10"
+APP_VER = "1.11"
 
 
 
@@ -308,12 +308,98 @@ def probe_devices():
 
 
 # --------------------------------------------------------------------------
+# 传统模式（模型 / CLIP / VAE 分体文件）加载辅助
+# --------------------------------------------------------------------------
+_MODEL_EXT = (".safetensors", ".ckpt", ".pt", ".pth", ".bin")
+_CLIP_WRAP_TOKENS = {"conditioner", "embedders", "text_encoders", "text_encoder",
+                     "clip_l", "clip_g", "transformer", "model", "cond_stage_model",
+                     "0", "1"}
+
+
+def _trad_file_keys(path):
+    """只取模型文件的键名（safetensors 只读头部，不加载权重）。"""
+    if path.lower().endswith(".safetensors"):
+        head, _ = _st_header(path)
+        return [k for k in head.keys() if k != "__metadata__"]
+    import torch
+    try:
+        sd = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception:
+        sd = torch.load(path, map_location="cpu", weights_only=False)
+    if isinstance(sd, dict) and isinstance(sd.get("state_dict"), dict):
+        sd = sd["state_dict"]
+    if not isinstance(sd, dict):
+        raise ValueError("无法识别的模型文件：" + os.path.basename(path))
+    return list(sd.keys())
+
+
+def _trad_load_tensors(path, pick, rename=None):
+    """按需从文件里取出 pick(key) 为真的张量，返回新的 state_dict（CPU 内存）。"""
+    out = {}
+    if path.lower().endswith(".safetensors"):
+        from safetensors import safe_open
+        with safe_open(path, framework="pt", device="cpu") as f:
+            for k in f.keys():
+                if pick(k):
+                    out[rename(k) if rename else k] = f.get_tensor(k)
+        return out
+    import torch
+    try:
+        sd = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception:
+        sd = torch.load(path, map_location="cpu", weights_only=False)
+    if isinstance(sd, dict) and isinstance(sd.get("state_dict"), dict):
+        sd = sd["state_dict"]
+    if not isinstance(sd, dict):
+        raise ValueError("无法识别的模型文件：" + os.path.basename(path))
+    for k, v in sd.items():
+        if pick(k):
+            out[rename(k) if rename else k] = v.detach().cpu() if hasattr(v, "detach") else v
+    return out
+
+
+def _clip_strip_wrap(sd):
+    """剥掉 CLIP 权重最外层统一的包装前缀（如 conditioner.embedders.1.model.），
+    保留 transformer.resblocks.* 这种 open_clip 需要的内部前缀。"""
+    keys = list(sd.keys())
+    if not keys:
+        return sd
+    toks = [k.split(".") for k in keys]
+    n = 0
+    while True:
+        cur = set()
+        ok = True
+        for t in toks:
+            if len(t) <= n + 1:
+                ok = False
+                break
+            cur.add(t[n])
+        if not ok or len(cur) != 1:
+            break
+        tok = next(iter(cur))
+        if tok not in _CLIP_WRAP_TOKENS:
+            break
+        if tok == "transformer" and toks[0][n + 1] == "resblocks":
+            break  # open_clip 格式：保留 transformer. 前缀给转换函数用
+        n += 1
+    if n == 0:
+        return sd
+    return {".".join(t[n:]): v for t, v in zip(toks, sd.values())}
+
+
+def _is_clip_tensor_key(k):
+    return any(t in k for t in ("text_model.", "resblocks.", "token_embedding",
+                                "positional_embedding", "text_projection",
+                                "ln_final.", "logit_scale"))
+
+
+# --------------------------------------------------------------------------
 # 推理引擎
 # --------------------------------------------------------------------------
 class Engine:
     def __init__(self):
         self.pipe = None
-        self.ckpt_path = ""
+        self.src_key = ""
         self.device_used = ""
         self.lora_key = None
         self.lock = threading.Lock()
@@ -343,21 +429,60 @@ class Engine:
             return "dml"
         return "cpu"
 
+    # ---- 模型来源归一化 -------------------------------------------------
+    @staticmethod
+    def _norm_src(src):
+        """接受 检查点路径字符串 或 来源字典，统一成 {"mode": ..., ...}。"""
+        if isinstance(src, dict):
+            mode = str(src.get("mode") or "checkpoint").lower()
+            if mode == "traditional":
+                clips = src.get("clip") or []
+                if isinstance(clips, str):
+                    clips = [clips]
+                return {"mode": "traditional",
+                        "unet": os.path.abspath(str(src.get("unet") or "")),
+                        "clip": [os.path.abspath(str(x)) for x in clips if x],
+                        "vae": os.path.abspath(str(src.get("vae") or ""))}
+            p = str(src.get("ckpt") or src.get("model_path") or "")
+            return {"mode": "checkpoint", "ckpt": os.path.abspath(p) if p else ""}
+        p = str(src or "")
+        return {"mode": "checkpoint", "ckpt": os.path.abspath(p) if p else ""}
+
+    @staticmethod
+    def _src_key(src):
+        s = Engine._norm_src(src)
+        if s["mode"] == "traditional":
+            return "trad|" + os.path.normcase(s["unet"]) + "|" + \
+                ",".join(os.path.normcase(x) for x in s["clip"]) + "|" + \
+                os.path.normcase(s["vae"])
+        return "ckpt|" + os.path.normcase(s["ckpt"])
+
     # ---- 加载 -----------------------------------------------------------
-    def load(self, ckpt_path, log):
+    def load(self, src, log):
         import torch
         from diffusers import StableDiffusionXLPipeline
 
+        s = self._norm_src(src)
+        key = self._src_key(s)
         mode = self._resolve_mode()
-        if (self.pipe is not None and self.ckpt_path == ckpt_path
+        if (self.pipe is not None and self.src_key == key
                 and self.device_used == mode):
             return mode
-        if not os.path.isfile(ckpt_path):
-            raise FileNotFoundError("模型文件不存在：" + ckpt_path)
+        if s["mode"] == "traditional":
+            missing = [p for p in ([s["unet"], s["vae"]] + s["clip"])
+                       if not p or not os.path.isfile(p)]
+            if not s["clip"]:
+                raise FileNotFoundError("还没有选择 CLIP 文件")
+            if missing:
+                raise FileNotFoundError("模型文件不存在：" + "；".join(
+                    os.path.basename(x) or "（空）" for x in missing))
+        else:
+            if not s["ckpt"] or not os.path.isfile(s["ckpt"]):
+                raise FileNotFoundError("模型文件不存在：" + str(s["ckpt"]))
 
         log("释放旧模型…")
         self.pipe = None
-        self.ckpt_path = ""
+        self.src_key = ""
         self.device_used = ""
         self.lora_key = None
         try:
@@ -389,18 +514,22 @@ class Engine:
         else:
             dtype = torch.float32
 
+        what = "传统模式" if s["mode"] == "traditional" else "检查点"
         if mode == "cuda":
-            log("正在加载检查点（NVIDIA / fp16）…")
+            log("正在加载模型（%s · NVIDIA / fp16）…" % what)
         elif mode == "dml":
-            log("正在加载检查点（DirectML / fp16，首次较慢）…")
+            log("正在加载模型（%s · DirectML / fp16，首次较慢）…" % what)
         else:
-            log("正在加载检查点（CPU 模式，首次较慢）…")
+            log("正在加载模型（%s · CPU 模式，首次较慢）…" % what)
 
         t = time.time()
-        kw = dict(torch_dtype=dtype, local_files_only=True)
-        if os.path.isdir(CFG_DIR):
-            kw["config"] = CFG_DIR
-        pipe = StableDiffusionXLPipeline.from_single_file(ckpt_path, **kw)
+        if s["mode"] == "traditional":
+            pipe = self._build_traditional(s, dtype, log)
+        else:
+            kw = dict(torch_dtype=dtype, local_files_only=True)
+            if os.path.isdir(CFG_DIR):
+                kw["config"] = CFG_DIR
+            pipe = StableDiffusionXLPipeline.from_single_file(s["ckpt"], **kw)
         pipe.set_progress_bar_config(disable=True)
         try:
             # fp16 下强制 VAE 用 fp32 解码，否则出图发灰/偏色
@@ -436,10 +565,219 @@ class Engine:
                 pass
 
         self.pipe = pipe
-        self.ckpt_path = ckpt_path
+        self.src_key = key
         self.device_used = mode
         log("模型就绪（%s，%.1f 秒）" % (mode.upper(), time.time() - t))
         return mode
+
+    # ---- 传统模式：分别加载 UNet / CLIP / VAE 后组装 SDXL 管线 ------------
+    def _trad_load_unet(self, path, dtype, log):
+        from diffusers import UNet2DConditionModel
+        log("· 正在加载模型（UNet）：%s" % os.path.basename(path))
+        keys = _trad_file_keys(path)
+        kset = set(keys)
+        # ① diffusers 格式（save_pretrained 导出的 UNet：conv_in.weight / down_blocks.*）
+        if "conv_in.weight" in kset or any(k.startswith("down_blocks.") for k in keys):
+            if not ("conv_in.weight" in kset and any(k.startswith("down_blocks.0.") for k in keys)
+                    and any(k.startswith("up_blocks.0.") for k in keys)):
+                raise ValueError("这个文件里不是 SDXL 的 UNet 权重（缺少 down_blocks/up_blocks）")
+            sd = _trad_load_tensors(path, lambda k: True)
+            unet = UNet2DConditionModel.from_config(
+                UNet2DConditionModel.load_config(CFG_DIR, subfolder="unet"))
+            missing, _unexpected = unet.load_state_dict(sd, strict=False)
+            del sd
+            if len(missing) > 8:
+                raise ValueError("UNet 文件与 SDXL 结构不匹配（缺少 %d 个权重）" % len(missing))
+            unet.to(dtype=dtype)
+            return unet
+        # ② 原版格式：model.diffusion_model.* 前缀
+        if any(k.startswith("model.diffusion_model.") for k in keys):
+            if any(k.startswith("first_stage_model.") or k.startswith("conditioner.") for k in keys):
+                # 传进来的是整包检查点，只取 UNet 部分，省内存
+                sd = _trad_load_tensors(path, lambda k: k.startswith("model.diffusion_model."))
+            else:
+                sd = path
+            return UNet2DConditionModel.from_single_file(
+                sd, config=CFG_DIR, subfolder="unet", torch_dtype=dtype,
+                local_files_only=True)
+        # ③ diffusion_model.* 前缀（ComfyUI 拆出的权重）
+        if any(k.startswith("diffusion_model.") for k in keys):
+            sd = _trad_load_tensors(path, lambda k: k.startswith("diffusion_model."),
+                                    lambda k: "model." + k)
+            return UNet2DConditionModel.from_single_file(
+                sd, config=CFG_DIR, subfolder="unet", torch_dtype=dtype,
+                local_files_only=True)
+        # ④ 裸 LDM 键（input_blocks.* / output_blocks.* / middle_block.*）
+        if any(k.startswith(("input_blocks.", "output_blocks.", "middle_block.")) for k in keys):
+            sd = _trad_load_tensors(
+                path,
+                lambda k: k.startswith(("input_blocks.", "output_blocks.", "middle_block.",
+                                        "time_embed.", "label_emb.", "out.")),
+                lambda k: "model.diffusion_model." + k)
+            return UNet2DConditionModel.from_single_file(
+                sd, config=CFG_DIR, subfolder="unet", torch_dtype=dtype,
+                local_files_only=True)
+        raise ValueError("认不出这个 UNet 文件：既不是 SDXL 原版模型，也不是 diffusers 格式的 UNet")
+
+    def _trad_load_vae(self, path, dtype, log):
+        from diffusers import AutoencoderKL
+        log("· 正在加载 VAE：%s" % os.path.basename(path))
+        keys = _trad_file_keys(path)
+        kset = set(keys)
+        # ① diffusers 格式（encoder.down_blocks.* / decoder.up_blocks.*）
+        if any(k.startswith("encoder.down_blocks.") or k.startswith("decoder.up_blocks.")
+               for k in keys):
+            sd = _trad_load_tensors(path, lambda k: True)
+            vae = AutoencoderKL.from_config(
+                AutoencoderKL.load_config(CFG_DIR, subfolder="vae"))
+            missing, _unexpected = vae.load_state_dict(sd, strict=False)
+            del sd
+            if len(missing) > 4:
+                raise ValueError("VAE 文件与 SDXL 结构不匹配（缺少 %d 个权重）" % len(missing))
+            vae.to(dtype=dtype)
+            return vae
+        # ② 原版格式：first_stage_model.* 前缀
+        if any(k.startswith("first_stage_model.") for k in keys):
+            if any(k.startswith("model.diffusion_model.") or k.startswith("conditioner.") for k in keys):
+                sd = _trad_load_tensors(path, lambda k: k.startswith("first_stage_model."))
+            else:
+                sd = path
+            return AutoencoderKL.from_single_file(
+                sd, config=CFG_DIR, subfolder="vae", torch_dtype=dtype,
+                local_files_only=True)
+        # ③ 裸 LDM 键 / vae.* 前缀
+        if "encoder.down.0.block.0.conv1.weight" in kset or any(k.startswith("vae.") for k in keys):
+            sd = _trad_load_tensors(path, lambda k: True)
+            return AutoencoderKL.from_single_file(
+                sd, config=CFG_DIR, subfolder="vae", torch_dtype=dtype,
+                local_files_only=True)
+        raise ValueError("认不出这个 VAE 文件：既不是 SDXL 原版 VAE，也不是 diffusers 格式的 VAE")
+
+    def _trad_load_clip(self, paths, dtype, log):
+        """把 1 个合并文件或 2 个单独文件（clip_l / clip_g）加载成 SDXL 需要的两个文本编码器。"""
+        from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
+        from diffusers.loaders.single_file_utils import convert_open_clip_checkpoint
+        if isinstance(paths, str):
+            paths = [paths]
+        paths = [p for p in (paths or []) if p]
+        if not paths:
+            raise FileNotFoundError("还没有选择 CLIP 文件")
+        cfg_l = CLIPTextConfig.from_pretrained(CFG_DIR, subfolder="text_encoder",
+                                               local_files_only=True)
+        cfg_g = CLIPTextConfig.from_pretrained(CFG_DIR, subfolder="text_encoder_2",
+                                               local_files_only=True)
+        te = {"l": None, "g": None}
+
+        def _role_from_hidden(h):
+            if h == 768:
+                return "l"
+            if h == 1280:
+                return "g"
+            raise ValueError("CLIP 权重维度异常（hidden=%s），不是 SDXL 用的 CLIP" % h)
+
+        def _build_one(sd, name):
+            norm = _clip_strip_wrap(sd)
+            nkeys = list(norm.keys())
+            has_hf = any(k.startswith("text_model.") for k in nkeys)
+            has_oclip = ("token_embedding.weight" in norm or
+                         any(k.startswith("transformer.resblocks.") for k in nkeys))
+            if has_hf:
+                w = norm.get("text_model.embeddings.token_embedding.weight")
+                if w is None:
+                    w = norm.get("text_model.encoder.layers.0.self_attn.q_proj.weight")
+                hid = int(w.shape[1] if w is not None and w.dim() >= 2 else
+                          (w.shape[0] if w is not None else -1))
+                role = _role_from_hidden(hid)
+                model = CLIPTextModel(cfg_l) if role == "l" else CLIPTextModelWithProjection(cfg_g)
+                mkeys = set(model.state_dict().keys())
+                use = {k: v for k, v in norm.items() if k in mkeys}
+                missing, _unexpected = model.load_state_dict(use, strict=False)
+                if missing:
+                    raise ValueError("CLIP 文件不完整（%s）：缺少 %d 个权重，例如 %s"
+                                     % (name, len(missing), sorted(missing)[0]))
+                model.to(dtype=dtype)
+                model.eval()
+                return role, model
+            if has_oclip:
+                w = norm.get("token_embedding.weight")
+                hid = int(w.shape[1]) if w is not None and w.dim() >= 2 else 1280
+                role = _role_from_hidden(hid)
+                if role != "g":
+                    raise ValueError("暂不支持这种 open_clip 格式的 CLIP-L 文件（%s）" % name)
+                model = CLIPTextModelWithProjection(cfg_g)
+                conv = convert_open_clip_checkpoint(model, norm, prefix="")
+                mkeys = set(model.state_dict().keys())
+                use = {k: v for k, v in conv.items() if k in mkeys}
+                missing, _unexpected = model.load_state_dict(use, strict=False)
+                if missing:
+                    raise ValueError("CLIP 文件不完整（%s）：缺少 %d 个权重，例如 %s"
+                                     % (name, len(missing), sorted(missing)[0]))
+                model.to(dtype=dtype)
+                model.eval()
+                return role, model
+            raise ValueError("认不出这个 CLIP 文件（%s）：里面没有 CLIP 文本编码器的权重（text_model.* / resblocks.*）"
+                             % name)
+
+        for p in paths:
+            log("· 正在加载 CLIP：%s" % os.path.basename(p))
+            keys = [k for k in _trad_file_keys(p) if _is_clip_tensor_key(k)]
+            if not keys:
+                raise ValueError("这个文件里没有 CLIP 文本编码器权重：%s" % os.path.basename(p))
+            # 合并文件（同时含 clip_l 和 clip_g 两组键）先拆开
+            grp_l, grp_g = [], []
+            for k in keys:
+                if k.startswith(("conditioner.embedders.0.", "text_encoders.clip_l.", "clip_l.")):
+                    grp_l.append(k)
+                elif k.startswith(("conditioner.embedders.1.", "text_encoders.clip_g.", "clip_g.")):
+                    grp_g.append(k)
+            if grp_l and grp_g:
+                want = set(grp_l) | set(grp_g)
+                sd_all = _trad_load_tensors(p, lambda k: k in want)
+                for sub_keys in (grp_l, grp_g):
+                    sd = {k: sd_all[k] for k in sub_keys}
+                    try:
+                        role, model = _build_one(sd, os.path.basename(p))
+                    except ValueError:
+                        # 某一半拆出来不完整时跳过，只要另一半还能用
+                        continue
+                    te[role] = model
+                del sd_all
+            else:
+                sd = _trad_load_tensors(p, lambda k: k in set(keys))
+                role, model = _build_one(sd, os.path.basename(p))
+                te[role] = model
+                del sd
+
+        if te["l"] is None or te["g"] is None:
+            lack = []
+            if te["l"] is None:
+                lack.append("CLIP-L（768 维，clip_l）")
+            if te["g"] is None:
+                lack.append("CLIP-G（1280 维，clip_g）")
+            raise ValueError("SDXL 需要两个文本编码器，还缺少：%s。\n"
+                             "请再点 CLIP 的“选择”补上另一个文件（可以一次多选 clip_l 和 clip_g 两个文件），"
+                             "或改选一个同时包含两者的合并 CLIP 文件。" % "、".join(lack))
+        return te["l"], te["g"]
+
+    def _build_traditional(self, s, dtype, log):
+        from diffusers import StableDiffusionXLPipeline, EulerDiscreteScheduler
+        from transformers import CLIPTokenizer
+        unet = self._trad_load_unet(s["unet"], dtype, log)
+        vae = self._trad_load_vae(s["vae"], dtype, log)
+        te1, te2 = self._trad_load_clip(s["clip"], dtype, log)
+        log("· 正在加载分词器与调度器…")
+        tok1 = CLIPTokenizer.from_pretrained(CFG_DIR, subfolder="tokenizer",
+                                             local_files_only=True)
+        tok2 = CLIPTokenizer.from_pretrained(CFG_DIR, subfolder="tokenizer_2",
+                                             local_files_only=True)
+        sched = EulerDiscreteScheduler.from_pretrained(CFG_DIR, subfolder="scheduler",
+                                                       local_files_only=True)
+        pipe = StableDiffusionXLPipeline(
+            vae=vae, text_encoder=te1, text_encoder_2=te2,
+            tokenizer=tok1, tokenizer_2=tok2, unet=unet, scheduler=sched,
+            image_encoder=None, feature_extractor=None,
+            force_zeros_for_empty_prompt=True, add_watermarker=False)
+        return pipe
 
     def _has_dml(self):
         try:
@@ -526,7 +864,7 @@ class Engine:
     def generate(self, p, on_step=None, should_stop=None):
         import torch
         with self.lock:
-            self.load(p["model_path"], p.get("log", print))
+            self.load(p.get("model_src", p.get("model_path")), p.get("log", print))
             pipe = self.pipe
             pipe.scheduler = self.make_scheduler(pipe, p["sampler"])
             log = p.get("log", print)
@@ -683,6 +1021,14 @@ def main():
              "seed_last": None, "busy": False, "stop_flag": False, "loaded": False,
              "loras": [], "lora_sel": None, "lora_notes": {}}
     st = load_settings()
+    # 模型模式：checkpoint = 检查点模式（单文件）；traditional = 传统模式（模型/CLIP/VAE 分开选）
+    state["model_mode"] = ("traditional"
+                           if str(st.get("model_mode", "")).strip().lower() == "traditional"
+                           else "checkpoint")
+    state["trad_unet"] = str(st.get("trad_unet") or "")
+    state["trad_clip"] = ([str(x) for x in (st.get("trad_clip") or []) if x]
+                          if isinstance(st.get("trad_clip"), (list, tuple)) else [])
+    state["trad_vae"] = str(st.get("trad_vae") or "")
     # LoRA 助记词：文件名 -> 文本，单独存一份，删掉再加回来也不会丢
     try:
         state["lora_notes"] = dict(st.get("lora_notes") or {})
@@ -860,20 +1206,58 @@ def main():
     right.bind("<Configure>",
                lambda e: right_canvas.configure(scrollregion=right_canvas.bbox("all")))
 
-    # 检查点
+    # 模型选择：检查点模式 / 传统模式
     f_model = tk.Frame(inner, bg=PANEL)
     f_model.pack(fill="x", pady=(10, 0), **pad)
-    tk.Label(f_model, text="检查点", bg=PANEL, fg=FG,
-             font=(FONT, 10, "bold")).pack(anchor="w")
-    row = tk.Frame(f_model, bg=PANEL)
-    row.pack(fill="x", pady=(6, 0))
-    btn_pick = tk.Button(row, text="选择", bg=PANEL2, fg=FG, relief="flat",
+    mhead = tk.Frame(f_model, bg=PANEL)
+    mhead.pack(fill="x")
+    tk.Label(mhead, text="模型选择", bg=PANEL, fg=FG,
+             font=(FONT, 10, "bold")).pack(side="left")
+    var_mode = tk.StringVar(
+        value="传统模式" if state["model_mode"] == "traditional" else "检查点模式")
+    cb_mode = ttk.Combobox(mhead, textvariable=var_mode,
+                           values=["检查点模式", "传统模式"], state="readonly",
+                           width=11, style="TCombobox", font=(FONT, 9))
+    cb_mode.pack(side="right")
+
+    def _mk_pick_btn(parent):
+        return tk.Button(parent, text="选择", bg=PANEL2, fg=FG, relief="flat",
                          font=(FONT, 9), padx=12, pady=5, bd=0,
                          activebackground="#2c3242", activeforeground=FG)
+
+    # —— 检查点模式：单个检查点文件 ——
+    f_ckpt = tk.Frame(f_model, bg=PANEL)
+    row = tk.Frame(f_ckpt, bg=PANEL)
+    row.pack(fill="x", pady=(6, 0))
+    btn_pick = _mk_pick_btn(row)
     btn_pick.pack(side="right", padx=(6, 0))
     lbl_model = tk.Label(row, text="（未找到模型）", bg=INPUT_BG, fg=FG, anchor="w",
                          font=(FONT, 9), padx=8, pady=6)
     lbl_model.pack(side="left", fill="x", expand=True)
+
+    # —— 传统模式：模型(UNet) / CLIP / VAE 三个文件分开选 ——
+    f_trad = tk.Frame(f_model, bg=PANEL)
+    tgrid = tk.Frame(f_trad, bg=PANEL)
+    tgrid.pack(fill="x", pady=(6, 0))
+    tgrid.columnconfigure(1, weight=1)
+
+    def _trad_row(r, text):
+        py = (0 if r == 0 else 6, 0)
+        tk.Label(tgrid, text=text, bg=PANEL, fg=MUTED, font=(FONT, 9),
+                 anchor="w", width=10).grid(row=r, column=0, sticky="w", pady=py)
+        lbl = tk.Label(tgrid, text="（未选择）", bg=INPUT_BG, fg=MUTED, anchor="w",
+                       font=(FONT, 9), padx=8, pady=6)
+        lbl.grid(row=r, column=1, sticky="ew", pady=py)
+        btn = _mk_pick_btn(tgrid)
+        btn.grid(row=r, column=2, sticky="e", padx=(6, 0), pady=py)
+        return lbl, btn
+
+    lbl_t_unet, btn_t_unet = _trad_row(0, "模型(UNet)")
+    lbl_t_clip, btn_t_clip = _trad_row(1, "CLIP")
+    lbl_t_vae, btn_t_vae = _trad_row(2, "VAE")
+    tk.Label(f_trad, text="模型 = UNet 权重；CLIP 可一次多选 clip_l 和 clip_g 两个文件（或选一个合并的 CLIP 文件）；VAE 单独选",
+             bg=PANEL, fg=MUTED, font=(FONT, 8), anchor="w", justify="left",
+             wraplength=372).pack(fill="x", pady=(6, 0))
 
     # 正面提示词
     f_pos = tk.Frame(inner, bg=PANEL)
@@ -1591,13 +1975,21 @@ def main():
     preview.bind("<Configure>", redraw)
 
     # ---------------- 动作 ----------------
+    def _short_name(s, n=26):
+        s = str(s or "")
+        if len(s) <= n:
+            return s
+        k = (n - 1) // 2
+        return s[:k] + "…" + s[-(n - 1 - k):]
+
     def set_model(path):
         state["model_path"] = path
         state["loaded"] = False
-        lbl_model.configure(text=os.path.basename(path) if path else "（未找到模型）")
+        lbl_model.configure(text=_short_name(os.path.basename(path)) if path else "（未找到模型）")
         if path:
             save_settings({"model_path": path})
-        set_status("已切换模型，首次生成时会加载" if path else "未找到模型，请点“选择”", MUTED)
+        if state.get("model_mode") != "traditional":
+            set_status("已切换模型，首次生成时会加载" if path else "未找到模型，请点“选择”", MUTED)
 
     def pick_model():
         p = filedialog.askopenfilename(title="选择检查点文件",
@@ -1605,6 +1997,102 @@ def main():
                                                   ("Checkpoint", "*.ckpt"), ("全部", "*.*")])
         if p:
             set_model(p)
+
+    # ---- 传统模式：模型(UNet) / CLIP / VAE 三个选择框 ----
+    def _disp_name(p):
+        n = os.path.basename(str(p or ""))
+        low = n.lower()
+        for ext in _MODEL_EXT:
+            if low.endswith(ext) and len(n) > len(ext):
+                return n[:-len(ext)]
+        return n
+
+    def _set_trad_label(lbl, paths, empty_txt):
+        paths = [p for p in (paths if isinstance(paths, (list, tuple)) else [paths]) if p]
+        if not paths:
+            lbl.configure(text=empty_txt, fg=MUTED)
+            return
+        gone = [p for p in paths if not os.path.isfile(p)]
+        if gone:
+            lbl.configure(text=_short_name("、".join(_disp_name(x) for x in gone)
+                                           + "（文件不存在）"), fg=ERRC)
+            return
+        lbl.configure(text=_short_name(" + ".join(_disp_name(x) for x in paths), 30), fg=FG)
+
+    def refresh_trad_labels():
+        _set_trad_label(lbl_t_unet, [state["trad_unet"]] if state.get("trad_unet") else [], "（未选择）")
+        _set_trad_label(lbl_t_clip, state.get("trad_clip") or [], "（未选择，可多选两个文件）")
+        _set_trad_label(lbl_t_vae, [state["trad_vae"]] if state.get("trad_vae") else [], "（未选择）")
+
+    def _trad_ready():
+        u = state.get("trad_unet") or ""
+        c = state.get("trad_clip") or []
+        v = state.get("trad_vae") or ""
+        if not u or not os.path.isfile(u):
+            return "还没有选择模型（UNet）文件，请点“模型(UNet)”右边的“选择”"
+        if not c or any(not os.path.isfile(x) for x in c):
+            return "还没有选择 CLIP 文件，请点“CLIP”右边的“选择”（可同时选 clip_l 和 clip_g 两个文件）"
+        if not v or not os.path.isfile(v):
+            return "还没有选择 VAE 文件，请点“VAE”右边的“选择”"
+        return ""
+
+    def _save_trad():
+        save_settings({"trad_unet": state.get("trad_unet") or "",
+                       "trad_clip": list(state.get("trad_clip") or []),
+                       "trad_vae": state.get("trad_vae") or ""})
+
+    def pick_trad_unet():
+        p = filedialog.askopenfilename(
+            title="选择模型（UNet）权重文件",
+            filetypes=[("模型文件", "*.safetensors *.ckpt *.pt *.pth *.bin"), ("全部", "*.*")])
+        if p:
+            state["trad_unet"] = p
+            state["loaded"] = False
+            refresh_trad_labels()
+            _save_trad()
+            set_status("已选择模型（UNet）：%s · 首次生成时会加载" % os.path.basename(p), MUTED)
+
+    def pick_trad_clip():
+        ps = filedialog.askopenfilenames(
+            title="选择 CLIP 文件（可同时选 clip_l 和 clip_g 两个文件，或选一个合并的 CLIP 文件）",
+            filetypes=[("模型文件", "*.safetensors *.ckpt *.pt *.pth *.bin"), ("全部", "*.*")])
+        if ps:
+            state["trad_clip"] = list(ps)
+            state["loaded"] = False
+            refresh_trad_labels()
+            _save_trad()
+            set_status("已选择 CLIP：%s · 首次生成时会加载"
+                       % "、".join(os.path.basename(x) for x in ps), MUTED)
+
+    def pick_trad_vae():
+        p = filedialog.askopenfilename(
+            title="选择 VAE 权重文件",
+            filetypes=[("模型文件", "*.safetensors *.ckpt *.pt *.pth *.bin"), ("全部", "*.*")])
+        if p:
+            state["trad_vae"] = p
+            state["loaded"] = False
+            refresh_trad_labels()
+            _save_trad()
+            set_status("已选择 VAE：%s · 首次生成时会加载" % os.path.basename(p), MUTED)
+
+    def apply_mode(_e=None):
+        m = "traditional" if var_mode.get() == "传统模式" else "checkpoint"
+        state["model_mode"] = m
+        save_settings({"model_mode": m})
+        if m == "traditional":
+            f_ckpt.pack_forget()
+            f_trad.pack(fill="x")
+            refresh_trad_labels()
+            if _trad_ready():
+                set_status("传统模式：请分别选择 模型(UNet)、CLIP、VAE 三个文件", MUTED)
+            else:
+                set_status("已切换到传统模式（模型 + CLIP + VAE 分开加载），首次生成时会加载", MUTED)
+        else:
+            f_trad.pack_forget()
+            f_ckpt.pack(fill="x")
+            mp = state.get("model_path") or ""
+            set_status("已切换到检查点模式（单个模型文件）" if mp and os.path.isfile(mp)
+                       else "未找到模型，请点“选择”", MUTED)
 
     def open_out():
         try:
@@ -1651,9 +2139,20 @@ def main():
         if not prompt:
             messagebox.showinfo("提示", "请输入正面提示词")
             return
-        if not state["model_path"] or not os.path.isfile(state["model_path"]):
-            messagebox.showerror("错误", "未找到模型文件，请先点击“选择”指定 .safetensors 检查点")
-            return
+        if state.get("model_mode") == "traditional":
+            err = _trad_ready()
+            if err:
+                messagebox.showerror("错误", err + "\n\n如果不想分开选，可以在“模型选择”里切回“检查点模式”，直接选一个检查点文件。")
+                return
+            model_src = {"mode": "traditional", "unet": state["trad_unet"],
+                         "clip": list(state["trad_clip"]), "vae": state["trad_vae"]}
+            model_name = os.path.basename(state["trad_unet"]) + "（传统模式）"
+        else:
+            if not state["model_path"] or not os.path.isfile(state["model_path"]):
+                messagebox.showerror("错误", "未找到模型文件，请先点击“选择”指定 .safetensors 检查点")
+                return
+            model_src = {"mode": "checkpoint", "ckpt": state["model_path"]}
+            model_name = os.path.basename(state["model_path"])
         try:
             w = int(var_w.get())
             h = int(var_h.get())
@@ -1684,14 +2183,19 @@ def main():
         except Exception:
             pass
 
-        p = {"model_path": state["model_path"], "prompt": prompt, "negative": negative,
+        p = {"model_src": model_src, "model_name": model_name,
+             "prompt": prompt, "negative": negative,
              "steps": steps, "cfg": cfg, "width": w, "height": h,
              "sampler": var_sampler.get(), "seed": seed,
              "loras": [{"path": os.path.join(LORA_DIR, it["file"]),
                         "weight": float(it.get("weight", 0.8))}
                        for it in state["loras"] if it.get("enabled")]}
         save_settings({"sampler": p["sampler"], "steps": steps, "cfg": cfg,
-                       "width": w, "height": h, "model_path": p["model_path"],
+                       "width": w, "height": h, "model_path": state["model_path"],
+                       "model_mode": state.get("model_mode", "checkpoint"),
+                       "trad_unet": state.get("trad_unet") or "",
+                       "trad_clip": list(state.get("trad_clip") or []),
+                       "trad_vae": state.get("trad_vae") or "",
                        "prompt": prompt, "negative": negative, "count": count})
 
         state["stop_flag"] = False
@@ -1712,7 +2216,7 @@ def main():
                       else "%s_%02d_%d.png" % (base, k + 1, n))
                 path = os.path.join(OUT_DIR, fn)
             try:
-                from PngImagePlugin import PngInfo
+                from PIL.PngImagePlugin import PngInfo
                 meta = PngInfo()
                 lora_txt = ""
                 if pk.get("loras"):
@@ -1723,7 +2227,8 @@ def main():
                               "CFG scale: %s, Seed: %d, Size: %dx%d, Model: %s%s"
                               % (pk["prompt"], pk["negative"], pk["steps"], pk["sampler"],
                                  pk["cfg"], pk["seed"], pk["width"], pk["height"],
-                                 os.path.basename(pk["model_path"]), lora_txt))
+                                 pk.get("model_name") or os.path.basename(pk.get("model_path", "")),
+                                 lora_txt))
                 img.save(path, pnginfo=meta)
             except Exception:
                 img.save(path)
@@ -1839,6 +2344,7 @@ def main():
 
     # ---------------- 初始化界面状态 ----------------
     set_model(state["model_path"])
+    apply_mode()
     for _n, _w, _h in RES_PRESETS:
         if _w == var_w.get() and _h == var_h.get():
             var_preset.set(_n)
@@ -1857,6 +2363,10 @@ def main():
 
     btn_gen.configure(command=start_gen)
     btn_pick.configure(command=pick_model)
+    btn_t_unet.configure(command=pick_trad_unet)
+    btn_t_clip.configure(command=pick_trad_clip)
+    btn_t_vae.configure(command=pick_trad_vae)
+    cb_mode.bind("<<ComboboxSelected>>", apply_mode)
     btn_quality.configure(command=on_quality)
     btn_clear.configure(command=lambda: txt_pos.delete("1.0", "end"))
     btn_save.configure(command=save_as)

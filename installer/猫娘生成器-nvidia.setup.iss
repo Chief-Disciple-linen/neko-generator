@@ -5,7 +5,7 @@
 
 #define AppName "猫娘生成器 NVIDIA版"
 #define AppShort "猫娘生成器NVIDIA版"
-#define AppVer "1.10"
+#define AppVer "1.11"
 #define AppPublisher "首席门徒林恩"
 #define AppURL "https://github.com/Chief-Disciple-linen/neko-generator"
 
@@ -52,6 +52,7 @@ Source: "..\docs\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\兼容性说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\参考提示词.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\界面预览.png"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\界面预览-传统模式.png"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\猫娘生成器.exe"; WorkingDir: "{app}"

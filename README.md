@@ -18,8 +18,8 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 三步出图
 
-1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下：NVIDIA 用 `neko-generator-NVIDIA-v1.10.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.10.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
-2. **放一个模型**。把一个 SDXL 底模（`.safetensors`）放进安装目录的 `models\` 文件夹，软件会自动认出来；也可以在软件里点「检查点」右边的「选择」直接指定。
+1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下：NVIDIA 用 `neko-generator-NVIDIA-v1.11.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.11.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
+2. **放一个模型**。把一个 SDXL 底模（`.safetensors`）放进安装目录的 `models\` 文件夹，软件会自动认出来；也可以在软件左栏顶部「模型选择」右边点「选择」直接指定（默认「检查点模式」，选单文件即可）。手里是分开的 UNet / CLIP / VAE 文件时，把「模型选择」切到「传统模式」，三行分别选择就行。
 3. **写描述，点生成**。在「正面提示词」框里用英文关键词描述画面，比如 `1girl, cat ears, green hair, white shirt, sitting, indoors`，然后点「生成」。图会存进 `output\`。
 
 新手只需要动三个地方：**正面提示词、生成数量、生成按钮**。其余参数保持默认就能出不错的图，等你熟悉了再调。
@@ -28,7 +28,9 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 熟悉之后再用的功能
 
-- **模型**：任意 SDXL 单文件 `.safetensors` / `.ckpt`，点「选择」挑底座，或放进 `models\` 自动识别。
+- **模型选择（v1.11 起两种模式）**：左栏顶部「模型选择」下拉切换。
+  - **检查点模式（默认）**：任意 SDXL 单文件 `.safetensors` / `.ckpt`，点「选择」挑底座，或放进 `models\` 自动识别；老版本的设置升级后自动保持这个模式。
+  - **传统模式**：模型(UNet)、CLIP、VAE 三个文件分别点「选择」指定，程序按内置的 SDXL 结构自动拼成完整管线。CLIP 可一次多选 `clip_l` + `clip_g` 两个文件，也可选一个合并的 CLIP 文件；兼容 SDXL 原版权重格式（含 ComfyUI 拆出来的 `diffusion_model.*` 等）和 diffusers 格式（`save_pretrained` 导出的那种）。三份路径记在 `settings.json`，切来切去不丢；漏选哪一项会明确提示。同种子对比验证过，出图效果与整合检查点一致。
 - **采样**：Euler a / Euler / DPM++ 2M 等常用采样器，步数、CFG、宽高可调，附常用尺寸预设（1:1 / 3:2 / 2:3 / 16:9 …）。底模不是 SDXL 时出图会崩，换 SDXL 底模即可。
 - **生成数量**：在「尺寸预设」和「种子」之间，可填 1～100 张，默认 1 张。批量时每张单独存盘，固定种子时种子依次 +1；中途能点「停止」提前结束。
 - **种子**：-1 为随机；批量出图时每张的种子写进文件名，方便复现同一张图。
@@ -41,8 +43,8 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 | 安装包 | 适用显卡 | 后端 | 体积 |
 | --- | --- | --- | --- |
-| `neko-generator-AMD-v1.10.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 134 MB |
-| `neko-generator-NVIDIA-v1.10.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 1.26 GB |
+| `neko-generator-AMD-v1.11.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 134 MB |
+| `neko-generator-NVIDIA-v1.11.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 1.26 GB |
 
 装完开始菜单里叫「猫娘生成器 AMD版 / NVIDIA版」，控制面板里能正常卸载；卸载不会删掉 `models\`、`Loras\`、`output\` 里的东西。附件名用英文是因为 GitHub 会丢掉 Release 附件名里的中文，本地打出来的安装包仍是中文名。
 
@@ -107,7 +109,8 @@ settings.example.json      设置文件示例
 docs/使用说明.txt          面向用户的完整说明（安装、参数、LoRA、常见问题）
 docs/兼容性说明.txt        显卡/驱动/系统兼容性
 docs/参考提示词.txt        示例提示词
-docs/界面预览.png          界面截图
+docs/界面预览.png          界面截图（检查点模式）
+docs/界面预览-传统模式.png  界面截图（传统模式：模型 / CLIP / VAE 分别选择）
 models/                    SDXL 底模（不入库）
 Loras/                     LoRA 仓库（不入库）
 output/                    出图目录（不入库）
@@ -134,7 +137,7 @@ v1.7 起双击改为打开「助记词」文本框；改权重请右键条目选
 
 ## 版本
 
-当前 v1.10。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
+当前 v1.11。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
 
 ## 许可
 

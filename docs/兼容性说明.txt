@@ -1,4 +1,4 @@
-猫娘生成器  v1.10  显卡兼容性说明
+猫娘生成器  v1.11  显卡兼容性说明
 ==================================================
 适用版本：NVIDIA版\猫娘生成器.exe（CUDA）
           AMD版\猫娘生成器.exe（DirectML）
@@ -141,7 +141,7 @@ SDXL 模型 fp16 常驻约 7GB 显存，显存不够会溢出到内存，能出�
 七、常见报错对照
 ------------------------------------------------
   enable_model_cpu_offload requires accelerator, but not found
-      → 老版本（v1.0）在非 N 卡机器的报错，v1.1 起已修复。请用 v1.10。
+      → 老版本（v1.0）在非 N 卡机器的报错，v1.1 起已修复。请用 v1.11。
   no kernel image is available for execution on the device
       → 显卡架构超出本包 CUDA 版本范围（多为 RTX 50 系），见第五节第 1 条。
   Could not allocate tensor ... not enough GPU video memory
@@ -158,8 +158,8 @@ SDXL 模型 fp16 常驻约 7GB 显存，显存不够会溢出到内存，能出�
 
 八、版本与后端对照（供排查时确认自己用的是哪版）
 ------------------------------------------------
-  v1.10  NVIDIA版\   torch 2.4.1+cu121   后端：CUDA（无 CUDA 时退 CPU）
-  v1.10  AMD版\      torch 2.4.1+cpu     后端：DirectML（无 DX12 时退 CPU）
+  v1.11  NVIDIA版\   torch 2.4.1+cu121   后端：CUDA（无 CUDA 时退 CPU）
+  v1.11  AMD版\      torch 2.4.1+cpu     后端：DirectML（无 DX12 时退 CPU）
   根目录旧包        torch 2.12 系列       后端：CUDA / CPU，无 LoRA 功能，仅备份
 
-两个 v1.10 包的功能、界面、参数、LoRA 用法完全一致，只换推理后端。
+两个 v1.11 包的功能、界面、参数、LoRA 用法完全一致，只换推理后端。
