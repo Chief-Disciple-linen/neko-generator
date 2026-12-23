@@ -1,11 +1,11 @@
-; 猫娘生成器 AMD版 安装包脚本（Inno Setup 6）
+﻿; 猫娘生成器 AMD版 安装包脚本（Inno Setup 6）
 ; 用法：先按 README 打包出 dist_amd\猫娘生成器\ ，再在仓库根目录执行
 ;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\猫娘生成器-amd.setup.iss"
 ; 产物：release\猫娘生成器AMD版.setup.exe
 
 #define AppName "猫娘生成器 AMD版"
 #define AppShort "猫娘生成器AMD版"
-#define AppVer "1.11"
+#define AppVer "1.12"
 #define AppPublisher "首席门徒林恩"
 #define AppURL "https://github.com/Chief-Disciple-linen/neko-generator"
 
@@ -53,6 +53,7 @@ Source: "..\docs\兼容性说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\参考提示词.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\界面预览.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\界面预览-传统模式.png"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\界面预览-图生图模式.png"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\猫娘生成器.exe"; WorkingDir: "{app}"

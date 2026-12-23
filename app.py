@@ -24,7 +24,7 @@ import ctypes
 
 APP_NAME = "猫娘生成器"
 APP_AUTHOR = "首席门徒林恩"
-APP_VER = "1.11"
+APP_VER = "1.12"
 
 
 
@@ -399,6 +399,7 @@ def _is_clip_tensor_key(k):
 class Engine:
     def __init__(self):
         self.pipe = None
+        self.i2i_pipe = None
         self.src_key = ""
         self.device_used = ""
         self.lora_key = None
@@ -482,6 +483,7 @@ class Engine:
 
         log("释放旧模型…")
         self.pipe = None
+        self.i2i_pipe = None
         self.src_key = ""
         self.device_used = ""
         self.lora_key = None
@@ -861,12 +863,53 @@ class Engine:
                                     "not enough gpu video memory",
                                     "not enough memory", "memory available"))
 
+    @staticmethod
+    def _fit_init_image(img, w, h):
+        """参考图按目标宽高等比放大后居中裁剪（cover），保证画面不变形。"""
+        from PIL import Image
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        iw, ih = img.size
+        if iw <= 0 or ih <= 0:
+            return img.resize((w, h), Image.LANCZOS)
+        scale = max(w / float(iw), h / float(ih))
+        nw, nh = max(w, int(round(iw * scale))), max(h, int(round(ih * scale)))
+        if (nw, nh) != (iw, ih):
+            img = img.resize((nw, nh), Image.LANCZOS)
+        left, top = (nw - w) // 2, (nh - h) // 2
+        return img.crop((left, top, left + w, top + h))
+
+    def _get_i2i_pipe(self, pipe, log):
+        """复用已加载好的组件搭一个图生图管线（不重复占显存）。"""
+        p2 = self.i2i_pipe
+        if p2 is None:
+            from diffusers import StableDiffusionXLImg2ImgPipeline
+            log("准备图生图管线…")
+            try:
+                p2 = StableDiffusionXLImg2ImgPipeline.from_pipe(pipe)
+            except Exception:
+                p2 = StableDiffusionXLImg2ImgPipeline(**pipe.components)
+            try:
+                p2.set_progress_bar_config(disable=True)
+            except Exception:
+                pass
+            if self.device_used in ("cpu", "dml"):
+                try:
+                    p2.enable_attention_slicing("max")
+                except Exception:
+                    pass
+            self.i2i_pipe = p2
+        return p2
+
     def generate(self, p, on_step=None, should_stop=None):
         import torch
         with self.lock:
             self.load(p.get("model_src", p.get("model_path")), p.get("log", print))
             pipe = self.pipe
             pipe.scheduler = self.make_scheduler(pipe, p["sampler"])
+            if self.i2i_pipe is not None:
+                # 图生图管线与主线段共享组件，也要换成本次选的调度器
+                self.i2i_pipe.scheduler = pipe.scheduler
             log = p.get("log", print)
 
             try:
@@ -877,6 +920,22 @@ class Engine:
                 pass
 
             self._apply_loras(pipe, p.get("loras") or [], log)
+
+            init_raw = p.get("init_image")
+            strength = 0.0
+            if init_raw is not None:
+                try:
+                    init_raw.load()
+                except Exception:
+                    pass
+                try:
+                    strength = float(p.get("strength", 0.65))
+                except Exception:
+                    strength = 0.65
+                strength = max(0.05, min(1.0, strength))
+                run_pipe = self._get_i2i_pipe(pipe, log)
+            else:
+                run_pipe = pipe
 
             w0, h0 = int(p["width"]), int(p["height"])
             attempts = [(w0, h0)]
@@ -895,21 +954,30 @@ class Engine:
                     log("显存不足，已自动降到 %d×%d 重试（可在界面手动调小尺寸避免降级）…" % (w, h))
                 gen = torch.Generator(device="cpu").manual_seed(int(p["seed"]))
                 total = max(1, int(p["steps"]))
+                if init_raw is not None:
+                    run_steps = max(1, min(total, int(total * strength)))
+                else:
+                    run_steps = total
 
                 def cb(pl, idx, ts, kw):
                     if should_stop is not None and should_stop():
                         raise KeyboardInterrupt("用户已停止")
                     if on_step is not None:
-                        on_step(idx + 1, total)
+                        on_step(idx + 1, run_steps)
                     return kw
 
                 t = time.time()
                 try:
-                    out = pipe(prompt=p["prompt"], negative_prompt=p["negative"],
-                               num_inference_steps=total, guidance_scale=float(p["cfg"]),
-                               width=w, height=h, generator=gen,
-                               callback_on_step_end=cb,
-                               callback_on_step_end_tensor_inputs=["latents"])
+                    kwargs = dict(prompt=p["prompt"], negative_prompt=p["negative"],
+                                  num_inference_steps=total, guidance_scale=float(p["cfg"]),
+                                  generator=gen,
+                                  callback_on_step_end=cb,
+                                  callback_on_step_end_tensor_inputs=["latents"],
+                                  width=w, height=h)
+                    if init_raw is not None:
+                        kwargs["image"] = self._fit_init_image(init_raw, w, h)
+                        kwargs["strength"] = strength
+                    out = run_pipe(**kwargs)
                     return out.images[0], time.time() - t
                 except RuntimeError as e:
                     last = e
@@ -1021,10 +1089,15 @@ def main():
              "seed_last": None, "busy": False, "stop_flag": False, "loaded": False,
              "loras": [], "lora_sel": None, "lora_notes": {}}
     st = load_settings()
-    # 模型模式：checkpoint = 检查点模式（单文件）；traditional = 传统模式（模型/CLIP/VAE 分开选）
-    state["model_mode"] = ("traditional"
-                           if str(st.get("model_mode", "")).strip().lower() == "traditional"
-                           else "checkpoint")
+    # 模型模式：checkpoint = 检查点模式（单文件）；traditional = 传统模式（模型/CLIP/VAE 分开选）；
+    # img2img = 图生图模式（在检查点基础上给参考图 + 重绘幅度）
+    _mm = str(st.get("model_mode", "")).strip().lower()
+    state["model_mode"] = _mm if _mm in ("traditional", "img2img") else "checkpoint"
+    state["img2img_path"] = str(st.get("img2img_path") or "")
+    try:
+        state["img2img_strength"] = float(st.get("img2img_strength", 0.65) or 0.65)
+    except Exception:
+        state["img2img_strength"] = 0.65
     state["trad_unet"] = str(st.get("trad_unet") or "")
     state["trad_clip"] = ([str(x) for x in (st.get("trad_clip") or []) if x]
                           if isinstance(st.get("trad_clip"), (list, tuple)) else [])
@@ -1214,9 +1287,9 @@ def main():
     tk.Label(mhead, text="模型选择", bg=PANEL, fg=FG,
              font=(FONT, 10, "bold")).pack(side="left")
     var_mode = tk.StringVar(
-        value="传统模式" if state["model_mode"] == "traditional" else "检查点模式")
+        value={"traditional": "传统模式", "img2img": "图生图模式"}.get(state["model_mode"], "检查点模式"))
     cb_mode = ttk.Combobox(mhead, textvariable=var_mode,
-                           values=["检查点模式", "传统模式"], state="readonly",
+                           values=["检查点模式", "传统模式", "图生图模式"], state="readonly",
                            width=11, style="TCombobox", font=(FONT, 9))
     cb_mode.pack(side="right")
 
@@ -1256,6 +1329,42 @@ def main():
     lbl_t_clip, btn_t_clip = _trad_row(1, "CLIP")
     lbl_t_vae, btn_t_vae = _trad_row(2, "VAE")
     tk.Label(f_trad, text="模型 = UNet 权重；CLIP 可一次多选 clip_l 和 clip_g 两个文件（或选一个合并的 CLIP 文件）；VAE 单独选",
+             bg=PANEL, fg=MUTED, font=(FONT, 8), anchor="w", justify="left",
+             wraplength=372).pack(fill="x", pady=(6, 0))
+
+    # —— 图生图模式：沿用上面的检查点模型 + 参考图 + 重绘幅度 ——
+    f_i2i = tk.Frame(f_model, bg=PANEL)
+    igrid = tk.Frame(f_i2i, bg=PANEL)
+    igrid.pack(fill="x", pady=(6, 0))
+    igrid.columnconfigure(1, weight=1)
+    tk.Label(igrid, text="参考图", bg=PANEL, fg=MUTED, font=(FONT, 9),
+             anchor="w", width=10).grid(row=0, column=0, sticky="w")
+    lbl_ref = tk.Label(igrid, text="（未选择图片）", bg=INPUT_BG, fg=MUTED, anchor="w",
+                       font=(FONT, 9), padx=8, pady=6)
+    lbl_ref.grid(row=0, column=1, sticky="ew")
+    btn_ref = _mk_pick_btn(igrid)
+    btn_ref.grid(row=0, column=2, sticky="e", padx=(6, 0))
+    var_strength = tk.DoubleVar(value=float(state.get("img2img_strength", 0.65)))
+    srow2 = tk.Frame(f_i2i, bg=PANEL)
+    srow2.pack(fill="x", pady=(6, 0))
+    tk.Label(srow2, text="重绘幅度", bg=PANEL, fg=MUTED, font=(FONT, 9)).pack(side="left")
+    sp_str = ttk.Spinbox(srow2, from_=0.05, to=1.0, increment=0.05, textvariable=var_strength,
+                         width=6, style="TSpinbox", font=(FONT, 9))
+    sp_str.pack(side="left", padx=(8, 6))
+    sc_str = ttk.Scale(srow2, from_=0.05, to=1.0, variable=var_strength,
+                       orient="horizontal", style="Horizontal.TScale")
+    sc_str.pack(side="left", fill="x", expand=True)
+    lbl_strval = tk.Label(srow2, text="%.2f" % var_strength.get(), bg=PANEL, fg=FG,
+                          font=(FONT, 9), width=4)
+
+    def _on_str(*_a):
+        try:
+            lbl_strval.configure(text="%.2f" % float(var_strength.get()))
+        except Exception:
+            pass
+    var_strength.trace_add("write", _on_str)
+    lbl_strval.pack(side="left", padx=(6, 0))
+    tk.Label(f_i2i, text="参考图按所选宽高居中裁剪缩放；重绘幅度越小越接近原图，越大改动越大（常用 0.45～0.75）",
              bg=PANEL, fg=MUTED, font=(FONT, 8), anchor="w", justify="left",
              wraplength=372).pack(fill="x", pady=(6, 0))
 
@@ -1998,6 +2107,55 @@ def main():
         if p:
             set_model(p)
 
+    # ---- 图生图模式：参考图 + 重绘幅度 ----
+    def refresh_ref_label():
+        p = state.get("img2img_path") or ""
+        if not p:
+            lbl_ref.configure(text="（未选择图片）", fg=MUTED)
+        elif not os.path.isfile(p):
+            lbl_ref.configure(text=_short_name(os.path.basename(p)) + "（文件不存在）", fg=ERRC)
+        else:
+            lbl_ref.configure(text=_short_name(os.path.basename(p)), fg=FG)
+
+    def _match_size(iw, ih):
+        """按参考图比例，在界面可选宽高里挑一组最接近的（保持横竖构图）。"""
+        ws = [512, 640, 768, 832, 1024, 1216, 1344]
+        hs = [768, 832, 1024, 1216, 1344, 1536]
+        r0 = float(iw) / float(ih) if ih else 1.0
+        best = None
+        for w in ws:
+            for h in hs:
+                d = abs((float(w) / float(h)) - r0) / r0
+                if best is None or d < best[0]:
+                    best = (d, w, h)
+        return best[1], best[2]
+
+    def pick_ref():
+        p = filedialog.askopenfilename(
+            title="选择参考图（图生图）",
+            filetypes=[("图片", "*.png *.jpg *.jpeg *.webp *.bmp"), ("全部", "*.*")])
+        if not p:
+            return
+        try:
+            with Image.open(p) as im:
+                iw, ih = im.size
+        except Exception as e:
+            messagebox.showerror("错误", "无法读取这张图片：\n%s" % e)
+            return
+        state["img2img_path"] = p
+        refresh_ref_label()
+        save_settings({"img2img_path": p})
+        w, h = _match_size(iw, ih)
+        var_w.set(w)
+        var_h.set(h)
+        var_preset.set("")
+        for nm, pw, ph in RES_PRESETS:
+            if pw == w and ph == h:
+                var_preset.set(nm)
+                break
+        set_status("已选择参考图：%s（%d×%d）· 宽高已自动匹配为 %d×%d"
+                   % (os.path.basename(p), iw, ih, w, h), MUTED)
+
     # ---- 传统模式：模型(UNet) / CLIP / VAE 三个选择框 ----
     def _disp_name(p):
         n = os.path.basename(str(p or ""))
@@ -2076,19 +2234,37 @@ def main():
             set_status("已选择 VAE：%s · 首次生成时会加载" % os.path.basename(p), MUTED)
 
     def apply_mode(_e=None):
-        m = "traditional" if var_mode.get() == "传统模式" else "checkpoint"
+        txt = var_mode.get()
+        if txt == "传统模式":
+            m = "traditional"
+        elif txt == "图生图模式":
+            m = "img2img"
+        else:
+            m = "checkpoint"
         state["model_mode"] = m
         save_settings({"model_mode": m})
+        f_ckpt.pack_forget()
+        f_trad.pack_forget()
+        f_i2i.pack_forget()
         if m == "traditional":
-            f_ckpt.pack_forget()
             f_trad.pack(fill="x")
             refresh_trad_labels()
             if _trad_ready():
                 set_status("传统模式：请分别选择 模型(UNet)、CLIP、VAE 三个文件", MUTED)
             else:
                 set_status("已切换到传统模式（模型 + CLIP + VAE 分开加载），首次生成时会加载", MUTED)
+        elif m == "img2img":
+            f_ckpt.pack(fill="x")
+            f_i2i.pack(fill="x")
+            refresh_ref_label()
+            mp = state.get("model_path") or ""
+            if not state.get("img2img_path") or not os.path.isfile(state.get("img2img_path") or ""):
+                set_status("图生图模式：选好模型后点“参考图”右边的“选择”挑一张图", MUTED)
+            elif mp and os.path.isfile(mp):
+                set_status("已切换到图生图模式（参考图 + 重绘幅度）", MUTED)
+            else:
+                set_status("图生图模式：未找到模型，请点“选择”", MUTED)
         else:
-            f_trad.pack_forget()
             f_ckpt.pack(fill="x")
             mp = state.get("model_path") or ""
             set_status("已切换到检查点模式（单个模型文件）" if mp and os.path.isfile(mp)
@@ -2139,7 +2315,8 @@ def main():
         if not prompt:
             messagebox.showinfo("提示", "请输入正面提示词")
             return
-        if state.get("model_mode") == "traditional":
+        gen_mode = state.get("model_mode") or "checkpoint"
+        if gen_mode == "traditional":
             err = _trad_ready()
             if err:
                 messagebox.showerror("错误", err + "\n\n如果不想分开选，可以在“模型选择”里切回“检查点模式”，直接选一个检查点文件。")
@@ -2165,6 +2342,31 @@ def main():
         if w <= 0 or h <= 0 or w % 64 or h % 64:
             messagebox.showerror("错误", "宽高必须是 64 的整数倍")
             return
+        init_img = None
+        init_path = ""
+        strength = 0.65
+        if gen_mode == "img2img":
+            ref = state.get("img2img_path") or ""
+            if not ref or not os.path.isfile(ref):
+                messagebox.showerror("错误", "图生图模式需要一张参考图，请点“参考图”右边的“选择”挑一张图片")
+                return
+            try:
+                _im = Image.open(ref)
+                _im.load()
+                init_img = _im.convert("RGB")
+            except Exception as e:
+                messagebox.showerror("错误", "无法读取参考图：\n%s" % e)
+                return
+            try:
+                strength = float(var_strength.get())
+            except Exception:
+                strength = 0.65
+            strength = max(0.05, min(1.0, round(strength, 2)))
+            try:
+                var_strength.set(strength)
+            except Exception:
+                pass
+            init_path = ref
         seed = var_seed.get().strip()
         try:
             seed = int(seed)
@@ -2187,15 +2389,19 @@ def main():
              "prompt": prompt, "negative": negative,
              "steps": steps, "cfg": cfg, "width": w, "height": h,
              "sampler": var_sampler.get(), "seed": seed,
+             "gen_mode": gen_mode,
+             "init_image": init_img, "init_image_path": init_path, "strength": strength,
              "loras": [{"path": os.path.join(LORA_DIR, it["file"]),
                         "weight": float(it.get("weight", 0.8))}
                        for it in state["loras"] if it.get("enabled")]}
         save_settings({"sampler": p["sampler"], "steps": steps, "cfg": cfg,
                        "width": w, "height": h, "model_path": state["model_path"],
-                       "model_mode": state.get("model_mode", "checkpoint"),
+                       "model_mode": gen_mode,
                        "trad_unet": state.get("trad_unet") or "",
                        "trad_clip": list(state.get("trad_clip") or []),
                        "trad_vae": state.get("trad_vae") or "",
+                       "img2img_path": state.get("img2img_path") or "",
+                       "img2img_strength": strength,
                        "prompt": prompt, "negative": negative, "count": count})
 
         state["stop_flag"] = False
@@ -2223,12 +2429,17 @@ def main():
                     lora_txt = ", " + ", ".join(
                         "%s:%.2f" % (os.path.basename(x["path"]), x["weight"])
                         for x in pk["loras"])
+                extra_txt = ""
+                if pk.get("gen_mode") == "img2img":
+                    extra_txt = ", Denoising strength: %.2f, Init image: %s" % (
+                        float(pk.get("strength", 0.65)),
+                        os.path.basename(pk.get("init_image_path") or "") or "参考图")
                 meta.add_text("parameters", "%s\nNegative prompt: %s\nSteps: %d, Sampler: %s, "
-                              "CFG scale: %s, Seed: %d, Size: %dx%d, Model: %s%s"
+                              "CFG scale: %s, Seed: %d, Size: %dx%d, Model: %s%s%s"
                               % (pk["prompt"], pk["negative"], pk["steps"], pk["sampler"],
                                  pk["cfg"], pk["seed"], pk["width"], pk["height"],
                                  pk.get("model_name") or os.path.basename(pk.get("model_path", "")),
-                                 lora_txt))
+                                 lora_txt, extra_txt))
                 img.save(path, pnginfo=meta)
             except Exception:
                 img.save(path)
@@ -2363,6 +2574,7 @@ def main():
 
     btn_gen.configure(command=start_gen)
     btn_pick.configure(command=pick_model)
+    btn_ref.configure(command=pick_ref)
     btn_t_unet.configure(command=pick_trad_unet)
     btn_t_clip.configure(command=pick_trad_clip)
     btn_t_vae.configure(command=pick_trad_vae)

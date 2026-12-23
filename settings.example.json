@@ -12,6 +12,8 @@
   "trad_unet": "",
   "trad_clip": [],
   "trad_vae": "",
+  "img2img_path": "",
+  "img2img_strength": 0.65,
   "loras": [],
   "lora_dir": "",
   "prompt": "1girl, solo, masterpiece, best quality",
