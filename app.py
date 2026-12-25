@@ -1152,9 +1152,32 @@ def main():
     header.pack(fill="x", padx=18, pady=(14, 8))
     left_h = tk.Frame(header, bg=BG)
     left_h.pack(side="left")
-    tk.Label(left_h, text=APP_NAME, bg=BG, fg=FG,
+    brand = tk.Frame(left_h, bg=BG)
+    brand.pack(anchor="w")
+    # 左上角头像（用 1024 高清原图按 DPI 缩到显示尺寸，缩小后线条依然清晰）
+    _avatar_img = None
+    try:
+        for _ap in (os.path.join(RES_DIR, "avatar.png"),
+                    os.path.join(BASE_DIR, "resources", "avatar.png"),
+                    os.path.join(_RES_BASE, "avatar.png")):
+            if os.path.isfile(_ap):
+                _dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+                _px = max(48, int(round(68 * _dpi_scale)))
+                _av = Image.open(_ap).convert("RGBA").resize((_px, _px), Image.LANCZOS)
+                _avatar_img = ImageTk.PhotoImage(_av)
+                break
+    except Exception:
+        _avatar_img = None
+    if _avatar_img is not None:
+        _av_lbl = tk.Label(brand, image=_avatar_img, bg=BG, bd=0,
+                           highlightthickness=0)
+        _av_lbl.image = _avatar_img
+        _av_lbl.pack(side="left", padx=(0, 12))
+    _htxt = tk.Frame(brand, bg=BG)
+    _htxt.pack(side="left", anchor="w")
+    tk.Label(_htxt, text=APP_NAME, bg=BG, fg=FG,
              font=(FONT, 16, "bold")).pack(anchor="w")
-    tk.Label(left_h, text="HolyMix · Illustrious / SDXL 本地推理   ·   作者：" + APP_AUTHOR,
+    tk.Label(_htxt, text="HolyMix · Illustrious / SDXL 本地推理   ·   作者：" + APP_AUTHOR,
              bg=BG, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(2, 0))
 
     # 运行设备下拉
