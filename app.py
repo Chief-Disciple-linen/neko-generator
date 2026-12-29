@@ -1177,7 +1177,7 @@ def main():
     _htxt.pack(side="left", anchor="w")
     tk.Label(_htxt, text=APP_NAME, bg=BG, fg=FG,
              font=(FONT, 16, "bold")).pack(anchor="w")
-    tk.Label(_htxt, text="HolyMix · Illustrious / SDXL 本地推理   ·   作者：" + APP_AUTHOR,
+    tk.Label(_htxt, text="SDXL 本地推理",
              bg=BG, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(2, 0))
 
     # 运行设备下拉
@@ -1473,15 +1473,10 @@ def main():
     sp_steps.grid(row=1, column=1, sticky="ew", pady=(2, 0))
 
     lab(2, 0, "CFG 提示词强度")
-    tk.Label(grid, text="本模型建议 2.5-4，过高会过曝", bg=PANEL, fg=MUTED,
-             font=(FONT, 8)).grid(row=2, column=1, sticky="e", pady=(6, 0))
     sp_cfg = ttk.Spinbox(grid, from_=1.0, to=12.0, increment=0.5,
                          textvariable=var_cfg, width=6, style="TSpinbox",
                          font=(FONT, 9))
     sp_cfg.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(2, 0))
-    s_cfg = ttk.Scale(grid, from_=1.0, to=10.0, variable=var_cfg,
-                      orient="horizontal", style="Horizontal.TScale")
-    s_cfg.grid(row=3, column=1, sticky="ew", pady=(2, 0))
 
     lab(4, 0, "宽度")
     lab(4, 1, "高度")
