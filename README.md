@@ -18,8 +18,10 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 三步出图
 
-1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下：NVIDIA 用 `neko-generator-NVIDIA-v1.12.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.12.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
-2. **放一个模型**。把一个 SDXL 底模（`.safetensors`）放进安装目录的 `models\` 文件夹，软件会自动认出来；也可以在软件左栏顶部「模型选择」右边点「选择」直接指定（默认「检查点模式」，选单文件即可）。手里是分开的 UNet / CLIP / VAE 文件时，把「模型选择」切到「传统模式」，三行分别选择就行。
+1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下载最新安装包（当前 Release 为 v1.11）：NVIDIA 用 `neko-generator-NVIDIA-v1.11.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.11.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
+
+   > 仓库 `main` 分支源码已更新到 v1.12（新增图生图模式、新图标与界面调整），但目前还没有发布 v1.12 安装包；想直接用这些新功能，可以按下方「从源码运行」或「自己打包成 exe」操作。
+2. **放一个模型**。把一个 SDXL 底模（`.safetensors`）放进安装目录的 `models\` 文件夹，软件会自动认出来；也可以在软件左栏顶部「模型选择」下方的模型框右侧点「选择」直接指定（默认「检查点模式」，选单文件即可）。手里是分开的 UNet / CLIP / VAE 文件时，把「模型选择」切到「传统模式」，三行分别选择就行；想拿一张现成图片改画，可以切到「图生图模式」。
 3. **写描述，点生成**。在「正面提示词」框里用英文关键词描述画面，比如 `1girl, cat ears, green hair, white shirt, sitting, indoors`，然后点「生成」。图会存进 `output\`。
 
 新手只需要动三个地方：**正面提示词、生成数量、生成按钮**。其余参数保持默认就能出不错的图，等你熟悉了再调。
@@ -32,7 +34,7 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
   - **检查点模式（默认）**：任意 SDXL 单文件 `.safetensors` / `.ckpt`，点「选择」挑底座，或放进 `models\` 自动识别；老版本的设置升级后自动保持这个模式。
   - **传统模式**：模型(UNet)、CLIP、VAE 三个文件分别点「选择」指定，程序按内置的 SDXL 结构自动拼成完整管线。CLIP 可一次多选 `clip_l` + `clip_g` 两个文件，也可选一个合并的 CLIP 文件；兼容 SDXL 原版权重格式（含 ComfyUI 拆出来的 `diffusion_model.*` 等）和 diffusers 格式（`save_pretrained` 导出的那种）。三份路径记在 `settings.json`，切来切去不丢；漏选哪一项会明确提示。同种子对比验证过，出图效果与整合检查点一致。
   - **图生图模式（v1.12 新增）**：沿用检查点模型，选一张参考图 + 调「重绘幅度」（0.05～1.00，默认 0.65）就能在原图基础上改画。选好参考图后宽高自动按图片比例匹配；参考图等比放大后居中裁剪不拉伸；步数 × 重绘幅度 = 实际去噪步数。图生图用的模型、LoRA、生成数量、固定种子与其他模式共用；参考图路径和重绘幅度记在 `settings.json`，出图元信息多出 `Denoising strength` 与 `Init image`。
-- **采样**：Euler a / Euler / DPM++ 2M 等常用采样器，步数、CFG、宽高可调，附常用尺寸预设（1:1 / 3:2 / 2:3 / 16:9 …）。底模不是 SDXL 时出图会崩，换 SDXL 底模即可。
+- **采样**：Euler a / Euler / DPM++ 2M 等 7 种常用采样器，步数、CFG、宽高可调，附常用尺寸预设（1:1 / 3:2 / 2:3 / 16:9 / 9:16）。只支持 SDXL 架构底模，换成 SD1.5 等其他架构会报错。
 - **生成数量**：在「尺寸预设」和「种子」之间，可填 1～100 张，默认 1 张。批量时每张单独存盘，固定种子时种子依次 +1；中途能点「停止」提前结束。
 - **种子**：-1 为随机；批量出图时每张的种子写进文件名，方便复现同一张图。
 - **LoRA 仓库**：添加 LoRA 时程序把文件复制进软件目录的 `Loras\`（源文件绝对不动），列表只扫这个文件夹。每条前面是**真正的复选框**，勾上即启用；右键条目出菜单：启用 / 禁用、重命名…、设置权重…、删除，点界面其他空白处菜单自动收起；双击条目打开「助记词」窗口，记触发词、画风、注意事项，关窗自动保存。
@@ -40,16 +42,16 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 两个版本的区别
 
-同一个界面、同一套代码，只是推理后端不同，按显卡选安装包：
+同一个界面、同一套代码，只是推理后端不同，按显卡选安装包（下表为当前 GitHub Release 的 v1.11 安装包）：
 
 | 安装包 | 适用显卡 | 后端 | 体积 |
 | --- | --- | --- | --- |
-| `neko-generator-AMD-v1.12.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 134 MB |
-| `neko-generator-NVIDIA-v1.12.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 1.26 GB |
+| `neko-generator-AMD-v1.11.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 134 MB |
+| `neko-generator-NVIDIA-v1.11.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 1.26 GB |
 
 装完开始菜单里叫「猫娘生成器 AMD版 / NVIDIA版」，控制面板里能正常卸载；卸载不会删掉 `models\`、`Loras\`、`output\` 里的东西。附件名用英文是因为 GitHub 会丢掉 Release 附件名里的中文，本地打出来的安装包仍是中文名。
 
-显存建议 8GB 以上；不够时程序会退到 CPU 或分块加载，能出图但会明显变慢。系统要求 Windows 10 / 11 64 位。
+显存建议 8GB 以上；NVIDIA 后端会自动启用 CPU 卸载，并开启 VAE 分片/分块解码，显存不足时出图会自动按 0.75 逐级降低尺寸重试；也可以在右上角「运行设备」手动切换到 CPU 模式（能出图，但会明显变慢）。系统要求 Windows 10 / 11 64 位。
 
 ## 从源码运行
 
@@ -99,8 +101,9 @@ python tools/build_pyinstaller.py --noconfirm --workpath build_cuda --distpath d
 ## 目录结构
 
 ```
-app.py                     主程序（单文件 ~1900 行，界面与推理逻辑都在里面）
-resources/icon.ico         图标
+app.py                     主程序（单文件 ~2700 行，界面与推理逻辑都在里面）
+resources/icon.ico         软件图标（16～256 多尺寸）
+resources/avatar.png       界面左上角高清头像（1024×1024）
 resources/sdxl_config/     离线 SDXL 配置（tokenizer 词表、各子模型 config）
 猫娘生成器-amd.spec        AMD/DirectML 打包配置
 猫娘生成器-cuda.spec       NVIDIA/CUDA 打包配置
@@ -122,8 +125,8 @@ output/                    出图目录（不入库）
 
 ## 常见问题
 
-**双击没反应 / 一闪就退**
-先看 LoRA 条目前的复选框有没有打勾、权重是不是太低；再看 `output\` 里有没有图。想看报错就开一个命令行窗口，`cd` 到程序目录后执行 `.\猫娘生成器.exe`，错误信息会显示出来。
+**双击程序没反应 / 一闪就退**
+先确认下对了版本：NVIDIA 显卡用 NVIDIA版，AMD / Intel 显卡用 AMD版，并更新显卡驱动；再看 `output\` 里有没有图。想看具体报错，就在程序目录开一个命令行窗口，执行 `.\猫娘生成器.exe`，错误信息会显示出来（源码运行则是 `python app.py`）。
 
 **报 `layer ... alpha not supported`**
 老版本 LoRA 的 alpha 张量格式问题，v1.4 起程序会在复制进 `Loras\` 时自动修补；从旧版本升级上来的，把这个 LoRA 删掉重新「添加…」一次即可。
@@ -139,7 +142,7 @@ v1.7 起双击改为打开「助记词」文本框；改权重请右键条目选
 
 ## 版本
 
-当前 v1.12。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
+当前源码版本 v1.12；GitHub Releases 上最新的安装包是 v1.11（v1.12 暂未打包安装包）。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
 
 ## 许可
 
