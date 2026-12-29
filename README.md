@@ -18,9 +18,7 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 三步出图
 
-1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下载最新安装包（当前 Release 为 v1.11）：NVIDIA 用 `neko-generator-NVIDIA-v1.11.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.11.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
-
-   > 仓库 `main` 分支源码已更新到 v1.12（新增图生图模式、新图标与界面调整），但目前还没有发布 v1.12 安装包；想直接用这些新功能，可以按下方「从源码运行」或「自己打包成 exe」操作。
+1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下：NVIDIA 用 `neko-generator-NVIDIA-v1.12.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.12.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
 2. **放一个模型**。把一个 SDXL 底模（`.safetensors`）放进安装目录的 `models\` 文件夹，软件会自动认出来；也可以在软件左栏顶部「模型选择」下方的模型框右侧点「选择」直接指定（默认「检查点模式」，选单文件即可）。手里是分开的 UNet / CLIP / VAE 文件时，把「模型选择」切到「传统模式」，三行分别选择就行；想拿一张现成图片改画，可以切到「图生图模式」。
 3. **写描述，点生成**。在「正面提示词」框里用英文关键词描述画面，比如 `1girl, cat ears, green hair, white shirt, sitting, indoors`，然后点「生成」。图会存进 `output\`。
 
@@ -42,12 +40,12 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 两个版本的区别
 
-同一个界面、同一套代码，只是推理后端不同，按显卡选安装包（下表为当前 GitHub Release 的 v1.11 安装包）：
+同一个界面、同一套代码，只是推理后端不同，按显卡选安装包：
 
 | 安装包 | 适用显卡 | 后端 | 体积 |
 | --- | --- | --- | --- |
-| `neko-generator-AMD-v1.11.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 134 MB |
-| `neko-generator-NVIDIA-v1.11.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 1.26 GB |
+| `neko-generator-AMD-v1.12.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 约 144 MB |
+| `neko-generator-NVIDIA-v1.12.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 约 1.26 GB |
 
 装完开始菜单里叫「猫娘生成器 AMD版 / NVIDIA版」，控制面板里能正常卸载；卸载不会删掉 `models\`、`Loras\`、`output\` 里的东西。附件名用英文是因为 GitHub 会丢掉 Release 附件名里的中文，本地打出来的安装包仍是中文名。
 
@@ -110,7 +108,8 @@ resources/sdxl_config/     离线 SDXL 配置（tokenizer 词表、各子模型 
 tools/build_pyinstaller.py 打包入口
 installer/*.iss            两个安装包脚本（Inno Setup 6）
 settings.example.json      设置文件示例
-docs/使用说明.txt          面向用户的完整说明（安装、参数、LoRA、常见问题）
+docs/使用说明.txt          面向 AMD 版的完整说明（安装、参数、LoRA、常见问题）
+docs/使用说明-NVIDIA版.txt 面向 NVIDIA 版的完整说明（CUDA 驱动要求、设备选择等）
 docs/兼容性说明.txt        显卡/驱动/系统兼容性
 docs/参考提示词.txt        示例提示词
 docs/界面预览.png          界面截图（检查点模式）
@@ -142,7 +141,7 @@ v1.7 起双击改为打开「助记词」文本框；改权重请右键条目选
 
 ## 版本
 
-当前源码版本 v1.12；GitHub Releases 上最新的安装包是 v1.11（v1.12 暂未打包安装包）。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
+当前 v1.12，GitHub Releases 已提供 AMD / NVIDIA 两版安装包。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
 
 ## 许可
 
