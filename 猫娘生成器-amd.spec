@@ -3,10 +3,13 @@
 #   python tools/build_pyinstaller.py --noconfirm --workpath build_amd --distpath dist_amd "猫娘生成器-amd.spec"
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('resources', 'resources')]
+datas = [('resources', 'resources'), ('models/wd14_tagger', 'models/wd14_tagger')]
 binaries = []
-hiddenimports = ['safetensors.torch', 'PIL.ImageTk', 'tkinter', 'psutil', 'yaml']
-for pkg in ('diffusers', 'transformers', 'torch_directml', 'peft'):
+hiddenimports = ['safetensors.torch', 'PIL.ImageTk', 'tkinter', 'psutil', 'yaml',
+                 'lora_trainer_ui', 'trainer', 'common', 'captioner',
+                 'onnxruntime', 'accelerate']
+for pkg in ('diffusers', 'transformers', 'torch_directml', 'peft',
+            'accelerate', 'tkinterdnd2', 'onnxruntime'):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -14,7 +17,7 @@ for pkg in ('diffusers', 'transformers', 'torch_directml', 'peft'):
 
 a = Analysis(
     ['app.py'],
-    pathex=[],
+    pathex=['.'],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

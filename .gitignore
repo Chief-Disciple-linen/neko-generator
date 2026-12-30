@@ -12,6 +12,7 @@ models/
 Loras/
 output/
 settings.json
+Lora训练器/
 
 # Python
 __pycache__/

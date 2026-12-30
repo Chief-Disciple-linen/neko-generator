@@ -5,7 +5,7 @@
 
 #define AppName "猫娘生成器 AMD版"
 #define AppShort "猫娘生成器AMD版"
-#define AppVer "1.12"
+#define AppVer "2.12"
 #define AppPublisher "首席门徒林恩"
 #define AppURL "https://github.com/Chief-Disciple-linen/neko-generator"
 

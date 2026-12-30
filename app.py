@@ -17,6 +17,7 @@ import time
 import queue
 import shutil
 import struct
+import subprocess
 import threading
 import traceback
 import datetime
@@ -24,7 +25,7 @@ import ctypes
 
 APP_NAME = "猫娘生成器"
 APP_AUTHOR = "首席门徒林恩"
-APP_VER = "1.12"
+APP_VER = "2.12"
 
 
 
@@ -1524,6 +1525,39 @@ def main():
     hdr.pack(fill="x")
     tk.Label(hdr, text="LoRA（勾选启用，可叠加多个）", bg=PANEL, fg=FG,
              font=(FONT, 10, "bold")).pack(side="left")
+
+    def open_lora_trainer():
+        # 已打开时直接切回训练器窗口
+        try:
+            u = ctypes.windll.user32
+            hwnd = u.FindWindowW(None, "Lora训练器")
+            if hwnd:
+                u.ShowWindow(hwnd, 9)
+                u.SetForegroundWindow(hwnd)
+                return
+        except Exception:
+            pass
+        try:
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable, "--trainer-ui"]
+            else:
+                cmd = [sys.executable, os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), "lora_trainer_ui.py")]
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            subprocess.Popen(cmd, cwd=BASE_DIR, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=flags)
+        except Exception as _e:
+            messagebox.showerror("训练Lora", "无法启动 Lora 训练器：\n%s" % _e)
+
+    _btn_train = tk.Button(
+        hdr, text="训练Lora", command=open_lora_trainer,
+        bg="#f59e0b", fg="#1a1205", activebackground="#ffb020",
+        activeforeground="#1a1205", relief="flat", bd=0, highlightthickness=0,
+        cursor="hand2", padx=10, pady=2, font=(FONT, 9, "bold"))
+    _btn_train.pack(side="left", padx=(10, 0))
+    _btn_train.bind("<Enter>", lambda _e: _btn_train.configure(bg="#ffb020"))
+    _btn_train.bind("<Leave>", lambda _e: _btn_train.configure(bg="#f59e0b"))
     tk.Label(hdr, text="只显示 Loras 文件夹 · 右键单击：启用/禁用、重命名、权重、删除 · 双击写助记词",
              bg=PANEL, fg=MUTED, font=(FONT, 8)).pack(side="right")
 
@@ -2661,6 +2695,18 @@ def _selftest():
 
 
 if __name__ == "__main__":
+    if "--worker" in sys.argv:
+        # Lora 训练器子进程：在创建任何界面之前进入训练引擎
+        idx = sys.argv.index("--worker")
+        if idx + 1 < len(sys.argv):
+            from lora_trainer_ui import _run_worker_entry
+            sys.exit(_run_worker_entry(sys.argv[idx + 1]))
+        sys.exit(2)
+    if "--trainer-ui" in sys.argv:
+        # 独立窗口进程：打开 Lora 训练器界面（与主界面互不干扰）
+        from lora_trainer_ui import main as _trainer_main
+        _trainer_main()
+        sys.exit(0)
     if "--selftest" in sys.argv:
         _selftest()
         sys.exit(0)

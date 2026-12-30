@@ -4,6 +4,8 @@
 
 软件支持 NVIDIA（CUDA）以及 AMD / Intel（DirectML）运行方案，可在本机完成模型推理与图片生成，无需将提示词、参考图片或生成结果上传至云端。用户无需手动配置 Python 环境，即可通过安装包部署并使用；同时保留采样器、生成步数、CFG、分辨率、随机种子等进阶参数，兼顾易用性与可控性。
 
+**v2.12 起内置 LoRA 训练器**：除了使用现成的 LoRA，也可以直接在软件里训练属于自己的角色或画风 LoRA。点击 LoRA 区域标题右侧的橙色「训练Lora」按钮即可打开训练器，支持训练集导入与拖放、自动分桶、WD14 自动标注、参数配置、训练进度与 Loss 曲线、暂停 / 继续 / 停止训练以及导出 `.safetensors`，无需另外安装训练工具；训练完成后把 `outputs\` 里的成品添加到 `Loras\`，就能在主界面勾选用于出图。
+
 ![界面预览](docs/界面预览.png)
 
 ---
@@ -18,7 +20,7 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 ## 三步出图
 
-1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下：NVIDIA 用 `neko-generator-NVIDIA-v1.12.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v1.12.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
+1. **下载安装包**。到 [Releases](https://github.com/Chief-Disciple-linen/neko-generator/releases/latest) 按显卡下：NVIDIA 用 `neko-generator-NVIDIA-v2.12.setup.exe`（猫娘生成器 NVIDIA版），AMD / Intel 用 `neko-generator-AMD-v2.12.setup.exe`（猫娘生成器 AMD版）。双击安装，装到当前用户目录，不需要管理员权限。
 2. **放一个模型**。把一个 SDXL 底模（`.safetensors`）放进安装目录的 `models\` 文件夹，软件会自动认出来；也可以在软件左栏顶部「模型选择」下方的模型框右侧点「选择」直接指定（默认「检查点模式」，选单文件即可）。手里是分开的 UNet / CLIP / VAE 文件时，把「模型选择」切到「传统模式」，三行分别选择就行；想拿一张现成图片改画，可以切到「图生图模式」。
 3. **写描述，点生成**。在「正面提示词」框里用英文关键词描述画面，比如 `1girl, cat ears, green hair, white shirt, sitting, indoors`，然后点「生成」。图会存进 `output\`。
 
@@ -35,7 +37,8 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 - **采样**：Euler a / Euler / DPM++ 2M 等 7 种常用采样器，步数、CFG、宽高可调，附常用尺寸预设（1:1 / 3:2 / 2:3 / 16:9 / 9:16）。只支持 SDXL 架构底模，换成 SD1.5 等其他架构会报错。
 - **生成数量**：在「尺寸预设」和「种子」之间，可填 1～100 张，默认 1 张。批量时每张单独存盘，固定种子时种子依次 +1；中途能点「停止」提前结束。
 - **种子**：-1 为随机；批量出图时每张的种子写进文件名，方便复现同一张图。
-- **LoRA 仓库**：添加 LoRA 时程序把文件复制进软件目录的 `Loras\`（源文件绝对不动），列表只扫这个文件夹。每条前面是**真正的复选框**，勾上即启用；右键条目出菜单：启用 / 禁用、重命名…、设置权重…、删除，点界面其他空白处菜单自动收起；双击条目打开「助记词」窗口，记触发词、画风、注意事项，关窗自动保存。
+- **LoRA 仓库（v1.4 起）**：添加 LoRA 时程序把文件复制进软件目录的 `Loras\`（源文件绝对不动），列表只扫这个文件夹。每条前面是**真正的复选框**，勾上即启用；右键条目出菜单：启用 / 禁用、重命名…、设置权重…、删除，点界面其他空白处菜单自动收起；双击条目打开「助记词」窗口，记触发词、画风、注意事项，关窗自动保存。
+- **内置 LoRA 训练器（v2.12 新增）**：LoRA 标题右侧的橙色「训练Lora」按钮会打开独立训练器窗口，把 `D:\Lora训练器` 的全部功能整合了进来——批量导入/拖放训练图片并自动分桶、WD14 自动标注与触发词/类别词设置、SDXL / SD1.5 底模识别、训练参数（rank / alpha / 学习率 / epoch / batch / 分辨率等）、开始 / 暂停 / 继续 / 停止并保存中断进度的 LoRA、实时 Loss 曲线与训练日志、导出 `.safetensors`。训练数据默认保存在程序目录的 `Lora训练器\` 文件夹（`pictures\` 训练集、`outputs\` 训练输出、`cache\` 缓存）；训练完成后把 `outputs\` 里的成品复制到 `Loras\`，回到主界面勾选就能用于出图。训练器使用橙色小狗头像图标，主界面和训练器可同时独立使用。
 - **参数保存**：提示词、尺寸、步数等随 `settings.json` 保存，下次打开接着用。
 
 ## 两个版本的区别
@@ -44,10 +47,10 @@ AI 绘画的门槛从来不在「显卡够不够」，而在「要学的东西�
 
 | 安装包 | 适用显卡 | 后端 | 体积 |
 | --- | --- | --- | --- |
-| `neko-generator-AMD-v1.12.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 约 144 MB |
-| `neko-generator-NVIDIA-v1.12.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 约 1.26 GB |
+| `neko-generator-AMD-v2.12.setup.exe`<br>（猫娘生成器 AMD版） | AMD 全系独显 / 核显、Intel 核显 | DirectML（WDDM 驱动，无需装 CUDA） | 约 480 MB |
+| `neko-generator-NVIDIA-v2.12.setup.exe`<br>（猫娘生成器 NVIDIA版） | GTX 10 系及以上 | CUDA 12.1（运行库随包） | 约 1.59 GB |
 
-装完开始菜单里叫「猫娘生成器 AMD版 / NVIDIA版」，控制面板里能正常卸载；卸载不会删掉 `models\`、`Loras\`、`output\` 里的东西。附件名用英文是因为 GitHub 会丢掉 Release 附件名里的中文，本地打出来的安装包仍是中文名。
+装完开始菜单里叫「猫娘生成器 AMD版 / NVIDIA版」，控制面板里能正常卸载；卸载不会删掉 `models\`、`Loras\`、`output\`、`Lora训练器\` 里的东西。附件名用英文是因为 GitHub 会丢掉 Release 附件名里的中文，本地打出来的安装包仍是中文名。
 
 显存建议 8GB 以上；NVIDIA 后端会自动启用 CPU 卸载，并开启 VAE 分片/分块解码，显存不足时出图会自动按 0.75 逐级降低尺寸重试；也可以在右上角「运行设备」手动切换到 CPU 模式（能出图，但会明显变慢）。系统要求 Windows 10 / 11 64 位。
 
@@ -64,7 +67,7 @@ pip install torch-directml
 # 或 NVIDIA
 pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
 
-pip install diffusers==0.31.0 transformers==4.46.3 safetensors peft Pillow psutil PyYAML
+pip install diffusers==0.31.0 transformers==4.46.3 safetensors peft Pillow psutil PyYAML accelerate onnxruntime tkinterdnd2
 
 python app.py
 ```
@@ -100,9 +103,16 @@ python tools/build_pyinstaller.py --noconfirm --workpath build_cuda --distpath d
 
 ```
 app.py                     主程序（单文件 ~2700 行，界面与推理逻辑都在里面）
+lora_trainer_ui.py         内置 LoRA 训练器界面（由原 Lora 训练器整合）
+trainer.py                 LoRA 训练引擎
+captioner.py               WD14 自动标注
+common.py                  LoRA 训练器公共函数（分桶、路径、元数据）
 resources/icon.ico         软件图标（16～256 多尺寸）
 resources/avatar.png       界面左上角高清头像（1024×1024）
+resources/trainer_icon.*   LoRA 训练器橙色小狗图标（png + ico）
 resources/sdxl_config/     离线 SDXL 配置（tokenizer 词表、各子模型 config）
+resources/sd15_config/     离线 SD1.5 配置（训练器识别 SD1.5 底模用）
+models/wd14_tagger/        内置 WD14 自动标注模型（不上传仓库，本地打包用，约 360 MB）
 猫娘生成器-amd.spec        AMD/DirectML 打包配置
 猫娘生成器-cuda.spec       NVIDIA/CUDA 打包配置
 tools/build_pyinstaller.py 打包入口
@@ -118,6 +128,7 @@ docs/界面预览-图生图模式.png 界面截图（图生图模式：参考图
 models/                    SDXL 底模（不入库）
 Loras/                     LoRA 仓库（不入库）
 output/                    出图目录（不入库）
+Lora训练器/                内置 LoRA 训练器数据（训练集 / 缓存 / 训练输出，不入库）
 ```
 
 更细的兼容性说明见 [docs/兼容性说明.txt](docs/兼容性说明.txt)。
@@ -141,7 +152,7 @@ v1.7 起双击改为打开「助记词」文本框；改权重请右键条目选
 
 ## 版本
 
-当前 v1.12，GitHub Releases 已提供 AMD / NVIDIA 两版安装包。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
+当前 v2.12，GitHub Releases 已提供 AMD / NVIDIA 两版安装包。完整版本记录见 [docs/使用说明.txt](docs/使用说明.txt) 末尾。
 
 ## 许可
 

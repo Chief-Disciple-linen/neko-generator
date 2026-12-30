@@ -17,6 +17,10 @@ peft
 Pillow
 psutil
 PyYAML
+# 内置 LoRA 训练器（训练 / WD14 自动标注 / 拖放导入）
+accelerate
+onnxruntime
+tkinterdnd2
 
 # 打包用（可选）
 # pyinstaller
